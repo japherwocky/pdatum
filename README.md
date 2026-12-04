@@ -2,8 +2,10 @@
 
 Job postings, the employers behind them, federal awards to any company, BDC
 lenders' books and the private companies they hold, state WARN layoff notices,
-franchisors' filings with the states, and every private capital raise
-companies have reported to the SEC since 2008, from the command line. Built
+franchisors' filings with the states, every private capital raise
+companies have reported to the SEC since 2008, and every employer benefit
+plan's yearly report to the Department of Labor since 2009, from the command
+line. Built
 for scripts and AI agents: everything prints JSON on request, errors go to
 stderr, and large pulls stream JSON lines.
 
@@ -71,6 +73,9 @@ pdatum awards "Acme Corp"
 | `pdatum franchises changes --since T` | Streams every filing read for the first time, changed by its state, or newly linked to one of our records, since `T`. |
 | `pdatum raises list / count / pull [filters]` | Private capital raises from SEC Form D, every one an operating company has filed since 2008, newest first. |
 | `pdatum raises changes --since T` | Streams every raise read for the first time, changed in the SEC's record, or newly linked to one of our records, since `T`. |
+| `pdatum plans list / count / pull [filters]` | Employer benefit plans from Form 5500, one record per plan per year since 2009, with how many people each covers. Newest plan year first. |
+| `pdatum plans changes --since T` | Streams every plan year read for the first time, replaced by an amendment, or newly linked to one of our records, since `T`. |
+| `pdatum plans years` | Lists each year of filings we hold: when the Department of Labor last published it and when we read it. |
 | `pdatum me` | Shows your key, its scopes, and what it has used. |
 | `pdatum skill` | Prints short instructions for an AI agent to save. |
 | `pdatum guide` | Prints the full API reference, from the server. |
@@ -202,6 +207,41 @@ The filters are `--company`, `--employer`, `--cik`, `-q`, `--industry` (the
 SEC's industry groups, such as `Biotechnology`), `--region` (a US state),
 `--min-sold`, `--filed-since` and `--filed-before`.
 
+## Benefit plans
+
+Every employee benefit plan with 100 or more participants, such as a 401(k),
+a pension or a health plan, files a Form 5500 with the Department of Labor
+each year. The form says who sponsors the plan and how many people it covers.
+A private company keeps filing after a buyout, so this is the nearest thing
+to its headcount that's public, and it goes back years. pdatum serves every
+plan year filed on the full form since 2009, about 217,000 for plan year 2024
+alone.
+
+```bash
+pdatum plans list --company zep
+pdatum plans pull --company zep > zep-plans.jsonl
+pdatum plans pull --naics 62 --region tx --year 2024 --min-active 500 > tx-health.jsonl
+pdatum plans years
+```
+
+A plan is its sponsor's `ein` and its `plan_number`, so follow those two
+across years for the trend. A company with a 401(k) and a health plan has two
+records a year. `active` is the plan's active participants at the end of its
+plan year. **That's not a headcount**: a 401(k) counts the people eligible
+for it, and a health plan (`kind` `welfare`) counts the people it covers.
+`previous_sponsor` shows when the sponsor's name or EIN changed, which often
+follows an acquisition. A plan year links to a company or an employer record
+when the sponsor's name or DBA is theirs: a match on the name, not proof. The
+sponsor is often the operating company, not the holding company a lender
+holds. A plan year keeps filling for about two years after it ends, as late
+filings arrive, and `pdatum plans years` shows when each year was last read.
+Plans under 100 participants file a short form, which isn't included.
+
+The filters are `--company`, `--employer`, `--ein`, `-q` (the sponsor's name
+or DBA), `--region` (a US state), `--naics` (the start of a NAICS code, like
+`62`), `--year` (when the plan year began), `--kind` (`pension` or
+`welfare`) and `--min-active`.
+
 ## Keeping a copy in sync
 
 ```bash
@@ -243,8 +283,8 @@ In Cursor, in `~/.cursor/mcp.json`:
 ```
 
 Its tools search and fetch everything above: jobs, employers, awards, BDC
-books and their tables, the registry, WARN notices, franchise filings and
-raises. Each is one call to the API with your key. For a whole feed, or to
+books and their tables, the registry, WARN notices, franchise filings,
+raises and benefit plans. Each is one call to the API with your key. For a whole feed, or to
 keep a copy in sync, use the CLI. The tools are listed in
 [the API reference](https://pdatum.pearachute.com/api/v1/docs).
 
