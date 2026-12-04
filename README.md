@@ -4,7 +4,7 @@ Job postings, the employers behind them, federal awards to any company, BDC
 lenders' books and the private companies they hold, state WARN layoff notices,
 franchisors' filings with the states, every private capital raise
 companies have reported to the SEC since 2008, and every employer benefit
-plan's yearly report to the Department of Labor since 2009, from the command
+plan's yearly report to the Department of Labor since 2019, from the command
 line. Built
 for scripts and AI agents: everything prints JSON on request, errors go to
 stderr, and large pulls stream JSON lines.
@@ -73,7 +73,7 @@ pdatum awards "Acme Corp"
 | `pdatum franchises changes --since T` | Streams every filing read for the first time, changed by its state, or newly linked to one of our records, since `T`. |
 | `pdatum raises list / count / pull [filters]` | Private capital raises from SEC Form D, every one an operating company has filed since 2008, newest first. |
 | `pdatum raises changes --since T` | Streams every raise read for the first time, changed in the SEC's record, or newly linked to one of our records, since `T`. |
-| `pdatum plans list / count / pull [filters]` | Employer benefit plans from Form 5500, one record per plan per year since 2009, with how many people each covers. Newest plan year first. |
+| `pdatum plans list / count / pull [filters]` | Employer benefit plans from Form 5500, one record per plan per year since 2019, with how many people each covers. Newest plan year first. |
 | `pdatum plans changes --since T` | Streams every plan year read for the first time, replaced by an amendment, or newly linked to one of our records, since `T`. |
 | `pdatum plans years` | Lists each year of filings we hold: when the Department of Labor last published it and when we read it. |
 | `pdatum me` | Shows your key, its scopes, and what it has used. |
@@ -214,7 +214,7 @@ a pension or a health plan, files a Form 5500 with the Department of Labor
 each year. The form says who sponsors the plan and how many people it covers.
 A private company keeps filing after a buyout, so this is the nearest thing
 to its headcount that's public, and it goes back years. pdatum serves every
-plan year filed on the full form since 2009, about 217,000 for plan year 2024
+plan year filed on the full form since 2019, about 217,000 for plan year 2024
 alone.
 
 ```bash

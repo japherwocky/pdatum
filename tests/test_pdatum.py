@@ -1287,7 +1287,7 @@ class RaisesTestCase(Isolated):
 
 
 class PlansTestCase(Isolated):
-    """pdatum plans: every employer benefit plan's yearly Form 5500 since 2009 (wolverine card #757)."""
+    """pdatum plans: every employer benefit plan's yearly Form 5500 since 2019 (wolverine card #757)."""
 
     def setUp(self):
         super().setUp()
@@ -1378,12 +1378,12 @@ class PlansTestCase(Isolated):
     def test_years_shows_each_year_read(self):
         years = [{"form": "5500", "year": 2024, "published_at": 1796083200, "read_at": 1796400000,
                   "plan_years": 217367, "new": 512, "updated": 1840, "source": "x"}]
-        answer = lambda p, q: FakeResponse(body={"data": years, "first_year": 2009,
+        answer = lambda p, q: FakeResponse(body={"data": years, "first_year": 2019,
                                                  "read_at": 1796400000})
         code, out, err, session = self.run_cli("plans", "years", answer=answer)
         self.assertEqual(code, 0, err)
         self.assertEqual(session.calls[0][0], "/plans/years")
-        for text in ("2024", "2026-12-01", "2026-12-04", "217,367", "512", "1,840", "1 year read, from 2009"):
+        for text in ("2024", "2026-12-01", "2026-12-04", "217,367", "512", "1,840", "1 year read, from 2019"):
             self.assertIn(text, out)
         code, out, err, _ = self.run_cli("plans", "years", "--json", answer=answer)
         self.assertEqual(json.loads(out), years)

@@ -67,7 +67,7 @@ raises_app = typer.Typer(
     no_args_is_help=True,
 )
 plans_app = typer.Typer(
-    help="Benefit plans: every employer plan's yearly Form 5500 since 2009, and how many "
+    help="Benefit plans: every employer plan's yearly Form 5500 since 2019, and how many "
     "people it covers.",
     no_args_is_help=True,
 )
@@ -1418,7 +1418,7 @@ them, and every filing of one offering shares its offering number.
 read_through says how far the filings run. Funds and the people named are left out.
 company and employer_slug link by name, as warn does: a lead, not proof.
 
-Benefit plans -- every employer plan's yearly Form 5500 to the Department of Labor since 2009:
+Benefit plans -- every employer plan's yearly Form 5500 to the Department of Labor since 2019:
   pdatum plans list --company SLUG            or --employer SLUG, --ein N, -q "acme"
   pdatum plans pull --company SLUG > plans.jsonl   every plan year; follow ein + plan_number
   pdatum plans pull --naics 62 --region tx --year 2024 --min-active 500
