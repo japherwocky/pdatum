@@ -1284,3 +1284,123 @@ class RaisesTestCase(Isolated):
                 code, _, err, session = self.run_cli("raises", "list", *args)
                 self.assertEqual(code, 2, err)
                 self.assertEqual(session.calls, [])
+
+
+class PlansTestCase(Isolated):
+    """pdatum plans: every employer benefit plan's yearly Form 5500 since 2019 (wolverine card #757)."""
+
+    def setUp(self):
+        super().setUp()
+        os.environ["PDATUM_API_KEY"] = KEY
+
+    def plan(self, n, name="ZEP INC.", **fields):
+        record = {
+            "id": n, "ack_id": "20251027143230NAL%013d" % n, "form": "5500", "form_year": 2024,
+            "plan_year_begin": 1704067200, "plan_year_end": 1735603200, "ein": "260783366",
+            "plan_number": "007", "plan_name": "ZEP INC. 401(K) PLAN", "name": name, "dba": None,
+            "address": "600 GALLERIA PARKWAY SUITE 1500", "city": "ATLANTA", "region": "GA",
+            "country": None, "zip": "30339", "naics": "551112", "entity": "single",
+            "kind": "pension", "pension_codes": ["2E", "2J"], "welfare_codes": [],
+            "participants_start": 1675, "active_start": 1106, "active": 1067, "participants": 1616,
+            "collectively_bargained": True, "initial": False, "amended": False, "final": False,
+            "received_at": 1761523200, "previous_sponsor": None, "company": None, "matched": None,
+            "employer_slug": None,
+            "source": "https://www.askebsa.dol.gov/FOIA%20Files/2024/Latest/F_5500_2024_Latest.zip",
+            "observed_at": 1796400000, "changed_at": 1796400000 + n,
+        }
+        record.update(fields)
+        return record
+
+    def test_list_sends_the_filters_and_shows_the_counts_and_what_is_ours(self):
+        records = [
+            self.plan(1, company="zep", matched="Zep, Inc", amended=True),
+            self.plan(2, name="NALU LTD", city="TORONTO", region=None, country="CA",
+                      kind="welfare", plan_number="501", active=None, participants=None,
+                      final=True),
+        ]
+
+        def answer(path, params):
+            body = pages_of(records, 20)(path, params)._body
+            return FakeResponse(body=dict(body, read_at=1796400000))
+
+        code, out, err, session = self.run_cli(
+            "plans", "list", "--company", "zep", "--ein", "26-0783366", "--region", "ga",
+            "--naics", "55", "--year", "2024", "--kind", "Pension", "--min-active", "100",
+            "-q", "zep", answer=answer)
+        self.assertEqual(code, 0, err)
+        path, params = session.calls[0]
+        self.assertEqual(path, "/plans")
+        self.assertEqual(
+            (params["company"], params["ein"], params["region"], params["naics"], params["year"],
+             params["kind"], params["min_active"], params["q"]),
+            ("zep", "26-0783366", "GA", "55", 2024, "pension", 100, "zep"))
+        # The table folds a long cell, so a place is looked for in pieces.
+        for text in ("2024-01-01", "ZEP INC.", "ATLANTA, GA", "pension 007", "amended", "1,067",
+                     "of 1,616", "zep", "NALU LTD", "TORONTO, CA", "welfare 501", "final",
+                     "Read 2026-12-04"):
+            self.assertIn(text, out)
+
+    def test_hostile_names_print_as_written(self):
+        for name in HOSTILE:
+            with self.subTest(name=name):
+                code, out, err, _ = self.run_cli(
+                    "plans", "list", answer=pages_of([self.plan(1, name=name, city=name)], 20))
+                self.assertEqual(code, 0, err)
+                self.assertIn(name, out)
+
+    def test_pull_streams_every_page(self):
+        records = [self.plan(i) for i in range(3)]
+        code, out, err, session = self.run_cli("plans", "pull", "--company", "zep",
+                                               answer=pages_of(records, 2))
+        self.assertEqual(code, 0, err)
+        self.assertEqual([json.loads(x)["id"] for x in out.splitlines()], [0, 1, 2])
+        self.assertEqual(session.calls[0][1]["company"], "zep")
+        self.assertIn("pulled 3 of 3 plan years", err)
+
+    def test_changes_says_where_to_start_next_time(self):
+        records = [self.plan(i) for i in (1, 2)]
+        code, out, err, session = self.run_cli("plans", "changes", "--since", "1796000000",
+                                               answer=pages_of(records, 20))
+        self.assertEqual(code, 0, err)
+        self.assertEqual(session.calls[0], ("/plans/changes", {"since": 1796000000, "limit": 500}))
+        self.assertEqual(len(out.splitlines()), 2)
+        self.assertIn("pdatum plans changes --since 1796400001", err)
+
+    def test_count_prints_the_number_and_json_says_when_it_was_read(self):
+        answer = lambda p, q: FakeResponse(body={"data": {"count": 217367}, "read_at": 1796400000})
+        code, out, err, session = self.run_cli("plans", "count", "--year", "2024", answer=answer)
+        self.assertEqual(code, 0, err)
+        self.assertEqual(session.calls[0], ("/plans/count", {"year": 2024}))
+        self.assertEqual(out.strip(), "217,367")
+        code, out, err, _ = self.run_cli("plans", "count", "--json", answer=answer)
+        self.assertEqual(json.loads(out), {"count": 217367, "read_at": 1796400000})
+
+    def test_years_shows_each_year_read(self):
+        years = [{"form": "5500", "year": 2024, "published_at": 1796083200, "read_at": 1796400000,
+                  "plan_years": 217367, "new": 512, "updated": 1840, "source": "x"}]
+        answer = lambda p, q: FakeResponse(body={"data": years, "first_year": 2019,
+                                                 "read_at": 1796400000})
+        code, out, err, session = self.run_cli("plans", "years", answer=answer)
+        self.assertEqual(code, 0, err)
+        self.assertEqual(session.calls[0][0], "/plans/years")
+        for text in ("2024", "2026-12-01", "2026-12-04", "217,367", "512", "1,840", "1 year read, from 2019"):
+            self.assertIn(text, out)
+        code, out, err, _ = self.run_cli("plans", "years", "--json", answer=answer)
+        self.assertEqual(json.loads(out), years)
+
+    def test_before_the_first_read_it_is_never_a_zero(self):
+        waiting = lambda p, q: FakeResponse(202, {"data": {"status": "waiting"}},
+                                            {"Retry-After": "3600"})
+        for args in (("count",), ("list",), ("pull",), ("changes", "--since", "1"), ("years",)):
+            with self.subTest(args=args):
+                code, out, err, _ = self.run_cli("plans", *args, answer=waiting)
+                self.assertEqual(code, 1)
+                self.assertEqual(out, "")
+                self.assertIn("Not here yet", err)
+
+    def test_a_bad_number_is_a_usage_error(self):
+        for args in (("--year", "last"), ("--year", "1999"), ("--min-active", "-5")):
+            with self.subTest(args=args):
+                code, _, err, session = self.run_cli("plans", "list", *args)
+                self.assertEqual(code, 2, err)
+                self.assertEqual(session.calls, [])

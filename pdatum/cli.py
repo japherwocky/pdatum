@@ -9,7 +9,7 @@ has to pass through a shell.
 
 Streams -- `jobs pull`, `jobs changes`, `employers pull`, `companies pull`,
 `warn pull`, `warn changes`, `franchises pull`, `franchises changes`, `raises
-pull`, `raises changes` -- write JSON lines to stdout and progress to stderr,
+pull`, `raises changes`, `plans pull`, `plans changes` -- write JSON lines to stdout and progress to stderr,
 in either mode, so they can be piped straight into a file or another tool.
 """
 
@@ -66,6 +66,11 @@ raises_app = typer.Typer(
     "since 2008.",
     no_args_is_help=True,
 )
+plans_app = typer.Typer(
+    help="Benefit plans: every employer plan's yearly Form 5500 since 2019, and how many "
+    "people it covers.",
+    no_args_is_help=True,
+)
 app.add_typer(jobs_app, name="jobs")
 app.add_typer(employers_app, name="employers")
 app.add_typer(bdc_app, name="bdc")
@@ -73,6 +78,7 @@ app.add_typer(companies_app, name="companies")
 app.add_typer(warn_app, name="warn")
 app.add_typer(franchises_app, name="franchises")
 app.add_typer(raises_app, name="raises")
+app.add_typer(plans_app, name="plans")
 app.add_typer(key_app, name="key")
 
 
@@ -1116,6 +1122,164 @@ def raises_changes(
     progress(f"next time: pdatum raises changes --since {resume}")
 
 
+# -- benefit plans -----------------------------------------------------------------------
+
+PLAN_COMPANY = typer.Option(None, "--company", help="A company slug (see: pdatum companies list).")
+PLAN_EMPLOYER = typer.Option(None, "--employer", help="An employer slug (see: pdatum employers list).")
+PLAN_EIN = typer.Option(None, "--ein", help="The sponsor's EIN: nine digits, with or without the dash.")
+PLAN_Q = typer.Option(None, "--q", "-q", help="Text in the sponsor's name or DBA.")
+PLAN_REGION = typer.Option(None, "--region", help="A US state's two letters, like CA.")
+PLAN_NAICS = typer.Option(None, "--naics", help="The start of the sponsor's NAICS code, like 62 or 621111.")
+PLAN_YEAR = typer.Option(None, "--year", min=2008, help="Only plan years that began in this year.")
+PLAN_KIND = typer.Option(None, "--kind", help="pension or welfare.")
+PLAN_MIN_ACTIVE = typer.Option(None, "--min-active", min=0,
+                               help="Only plan years with at least this many active participants.")
+
+
+def plan_filters(company, employer, ein, q, region, naics, year, kind, min_active):
+    return dict(
+        company=company, employer=employer, ein=ein, q=q,
+        region=region.strip().upper() if region else None, naics=naics, year=year,
+        kind=kind.strip().lower() if kind else None, min_active=min_active,
+    )
+
+
+def count(n):
+    return "-" if n is None else f"{n:,}"
+
+
+def plan_table(plans):
+    """
+    One row a plan year: the sponsor, with where it is on a dim line beneath;
+    the plan, with what kind; and its active participants, with the plan's
+    total beneath, so the names keep the width. Everything else is in --json.
+    """
+    table = Table(show_edge=False, pad_edge=False)
+    for column in ("id", "plan year"):
+        table.add_column(column, no_wrap=True)
+    table.add_column("sponsor", overflow="fold", ratio=3)
+    table.add_column("plan", no_wrap=True)
+    table.add_column("active", no_wrap=True, justify="right")
+    table.add_column("ours", overflow="fold", ratio=2)
+    for p in plans:
+        where = ", ".join(x for x in (p["city"], p["region"] or p["country"]) if x)
+        sponsor = esc(p["name"]) + (f"\n[dim]{esc(where)}[/dim]" if where else "")
+        notes = [n for n, on in (("final", p["final"]), ("amended", p["amended"])) if on]
+        plan = esc(f"{p['kind'] or 'plan'} {p['plan_number']}") + (
+            f"\n[dim]{', '.join(notes)}[/dim]" if notes else "")
+        active = count(p["active"]) + (f"\n[dim]of {count(p['participants'])}[/dim]"
+                                       if p["participants"] is not None else "")
+        ours = ", ".join(x for x in (p["company"], p["employer_slug"]) if x)
+        table.add_row(str(p["id"]), day(p["plan_year_begin"]), sponsor, plan, active, esc(ours))
+    return table
+
+
+@plans_app.command("list")
+def plans_list(
+    company: Optional[str] = PLAN_COMPANY, employer: Optional[str] = PLAN_EMPLOYER,
+    ein: Optional[str] = PLAN_EIN, q: Optional[str] = PLAN_Q, region: Optional[str] = PLAN_REGION,
+    naics: Optional[str] = PLAN_NAICS, year: Optional[int] = PLAN_YEAR,
+    kind: Optional[str] = PLAN_KIND, min_active: Optional[int] = PLAN_MIN_ACTIVE,
+    limit: int = typer.Option(20, "--limit", "-n", min=1, max=500, help="How many to show."),
+):
+    """
+    The newest plan years that match: one page. For all of them, use pull.
+    "active" is the plan's active participants at the end of its plan year,
+    with its total beneath; "ours" is the company and employer record the
+    sponsor's name is, when it is one.
+    """
+    body = client().get(
+        "/plans", limit=limit,
+        **plan_filters(company, employer, ein, q, region, naics, year, kind, min_active),
+    )
+
+    def render():
+        console.print(plan_table(body["data"]))
+        more = " -- pdatum plans pull for all of them" if body["next_cursor"] else ""
+        console.print(f"[dim]{fraction(len(body['data']), body['total'])}{more}. "
+                      f"Read {day(body.get('read_at'))}[/dim]", soft_wrap=True)
+
+    emit(body, render)
+
+
+@plans_app.command("count")
+def plans_count(
+    company: Optional[str] = PLAN_COMPANY, employer: Optional[str] = PLAN_EMPLOYER,
+    ein: Optional[str] = PLAN_EIN, q: Optional[str] = PLAN_Q, region: Optional[str] = PLAN_REGION,
+    naics: Optional[str] = PLAN_NAICS, year: Optional[int] = PLAN_YEAR,
+    kind: Optional[str] = PLAN_KIND, min_active: Optional[int] = PLAN_MIN_ACTIVE,
+):
+    """How many plan years match."""
+    body = client().get(
+        "/plans/count",
+        **plan_filters(company, employer, ein, q, region, naics, year, kind, min_active))
+    data = dict(body["data"], read_at=body.get("read_at"))
+    emit(data, lambda: console.print(f"{data['count']:,}"))
+
+
+@plans_app.command("pull")
+def plans_pull(
+    company: Optional[str] = PLAN_COMPANY, employer: Optional[str] = PLAN_EMPLOYER,
+    ein: Optional[str] = PLAN_EIN, q: Optional[str] = PLAN_Q, region: Optional[str] = PLAN_REGION,
+    naics: Optional[str] = PLAN_NAICS, year: Optional[int] = PLAN_YEAR,
+    kind: Optional[str] = PLAN_KIND, min_active: Optional[int] = PLAN_MIN_ACTIVE,
+    max_records: Optional[int] = typer.Option(None, "--max", min=1, help="Stop after this many."),
+):
+    """Every plan year that matches, as JSON lines on stdout."""
+    filters = plan_filters(company, employer, ein, q, region, naics, year, kind, min_active)
+    written = 0
+    for record in client().pages("/plans", on_page=pull_progress("plan years"), limit=500,
+                                 **filters):
+        line(record)
+        written += 1
+        if max_records and written >= max_records:
+            break
+
+
+@plans_app.command("changes")
+def plans_changes(
+    since: str = typer.Option(..., "--since", help="2026-09-01, 7d, or epoch seconds."),
+):
+    """
+    Every plan year read for the first time, replaced by an amendment, or
+    newly linked to a company or employer record since then, as JSON lines.
+    Upsert by id. The last line on stderr says what --since to use next time.
+    """
+    start = when(since, "--since")
+    latest = None
+    for record in client().pages("/plans/changes", on_page=pull_progress("changes"),
+                                 since=start, limit=500):
+        line(record)
+        latest = record["changed_at"]
+    resume = (latest - 1) if latest is not None else start
+    progress(f"next time: pdatum plans changes --since {resume}")
+
+
+@plans_app.command("years")
+def plans_years():
+    """
+    Each year of Form 5500 filings we hold: when the Department of Labor last
+    published it, when we read it, and how many plan years it held. A year
+    keeps filling for about two years after it ends.
+    """
+    body = client().get("/plans/years")
+    data = body["data"]
+
+    def render():
+        table = Table(show_edge=False, pad_edge=False)
+        for column in ("year", "published", "read", "plan years", "new", "updated"):
+            table.add_column(column, no_wrap=True,
+                             justify="right" if column in ("plan years", "new", "updated") else "left")
+        for y in data:
+            table.add_row(str(y["year"]), day(y["published_at"]), day(y["read_at"]),
+                          count(y["plan_years"]), count(y["new"]), count(y["updated"]))
+        console.print(table)
+        read = f"{len(data)} year" + ("" if len(data) == 1 else "s")
+        console.print(f"[dim]{read} read, from {body.get('first_year')}[/dim]")
+
+    emit(data, render)
+
+
 # -- the key, the server, and you ------------------------------------------------
 
 
@@ -1253,6 +1417,20 @@ sold, offered and investors are the filer's own; an amendment (form D/A) updates
 them, and every filing of one offering shares its offering number.
 read_through says how far the filings run. Funds and the people named are left out.
 company and employer_slug link by name, as warn does: a lead, not proof.
+
+Benefit plans -- every employer plan's yearly Form 5500 to the Department of Labor since 2019:
+  pdatum plans list --company SLUG            or --employer SLUG, --ein N, -q "acme"
+  pdatum plans pull --company SLUG > plans.jsonl   every plan year; follow ein + plan_number
+  pdatum plans pull --naics 62 --region tx --year 2024 --min-active 500
+  pdatum plans years --json                   each year read, and when DOL last published it
+  pdatum plans changes --since 2026-11-01     new plan years, amendments and new links; upsert by id
+active is the plan's active participants at the end of its plan year: the nearest
+public number to a private company's headcount, but not a headcount. A 401(k)
+counts who is eligible, a health plan (kind welfare) who is covered. Compare a plan
+with itself across years, and say which plan a number is from. Plans under 100
+participants file a short form that isn't included. company and employer_slug
+link the sponsor by name, as warn does; the sponsor is often the operating company,
+not the holding company a lender holds.
 
 Times take 2026-09-01, 7d / 12h / 30m, or epoch seconds.
 Every command takes --json; errors go to stderr, exit code non-zero.
