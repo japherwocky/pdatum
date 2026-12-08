@@ -3,11 +3,11 @@
 Job postings, the employers behind them, federal awards to any company, BDC
 lenders' books and the private companies they hold, state WARN layoff notices,
 franchisors' filings with the states, every private capital raise
-companies have reported to the SEC since 2008, and every employer benefit
-plan's yearly report to the Department of Labor since 2019, from the command
-line. Built
-for scripts and AI agents: everything prints JSON on request, errors go to
-stderr, and large pulls stream JSON lines.
+companies have reported to the SEC since 2008, every employer benefit plan's
+yearly report to the Department of Labor since 2019, and every OSHA workplace
+inspection since 2019, from the command line. Built for scripts and AI
+agents: everything prints JSON on request, errors go to stderr, and large
+pulls stream JSON lines.
 
 pdatum is the data jobwolverine.com and rxraven.com are built on.
 
@@ -76,6 +76,8 @@ pdatum awards "Acme Corp"
 | `pdatum plans list / count / pull [filters]` | Employer benefit plans from Form 5500, one record per plan per year since 2019, with how many people each covers. Newest plan year first. |
 | `pdatum plans changes --since T` | Streams every plan year read for the first time, replaced by an amendment, or newly linked to one of our records, since `T`. |
 | `pdatum plans years` | Lists each year of filings we hold: when the Department of Labor last published it and when we read it. |
+| `pdatum osha list / count / pull [filters]` | OSHA workplace inspections, every one opened since 2019: where, why OSHA went, and when the case closed. Most recently opened first. |
+| `pdatum osha changes --since T` | Streams every inspection read for the first time, changed by OSHA (a case closing, most often), or newly linked to one of our records, since `T`. |
 | `pdatum me` | Shows your key, its scopes, and what it has used. |
 | `pdatum skill` | Prints short instructions for an AI agent to save. |
 | `pdatum guide` | Prints the full API reference, from the server. |
@@ -242,6 +244,36 @@ or DBA), `--region` (a US state), `--naics` (the start of a NAICS code, like
 `62`), `--year` (when the plan year began), `--kind` (`pension` or
 `welfare`) and `--min-active`.
 
+## OSHA inspections
+
+OSHA and the states that run their own plans inspect about 70,000
+workplaces a year: after a complaint, a referral, an accident or a death at
+work, or as a planned inspection of an industry with high hazards. Each one
+is a dated record of a regulator looking at a business. pdatum serves every
+inspection opened since 2019, about 550,000, with the establishment, the
+kind of inspection, and when the case opened and closed.
+
+```bash
+pdatum osha list --company acme-robotics
+pdatum osha pull --type fatality_catastrophe --opened-since 365d > fatal.jsonl
+pdatum osha pull --naics 23 --region ca --type complaint > ca-construction.jsonl
+pdatum osha changes --since 2026-11-01 > delta.jsonl
+```
+
+`type` says why OSHA went: `complaint`, `referral`, `accident`,
+`fatality_catastrophe`, `planned`, `follow_up` and a few more, all listed in
+`pdatum guide`. An inspection says OSHA went, not what it found: violations
+and penalties aren't served yet, so say which kind an inspection was.
+`closed_at` is empty while the case is open, and cases often stay open for
+months. `employees` is how many people work at that site, not at the whole
+company. An inspection links to a company or an employer record when the
+establishment's name is theirs: a match on the name, not proof.
+
+The filters are `--company`, `--employer`, `-q` (the establishment's name),
+`--region` (a US state), `--naics` (the start of a NAICS code, like `23`),
+`--type`, `--owner` (`private`, `local`, `state` or `federal`),
+`--opened-since` and `--opened-before`.
+
 ## Keeping a copy in sync
 
 ```bash
@@ -284,8 +316,8 @@ In Cursor, in `~/.cursor/mcp.json`:
 
 Its tools search and fetch everything above: jobs, employers, awards, BDC
 books and their tables, the registry, WARN notices, franchise filings,
-raises and benefit plans. Each is one call to the API with your key. For a whole feed, or to
-keep a copy in sync, use the CLI. The tools are listed in
+raises, benefit plans and OSHA inspections. Each is one call to the API with
+your key. For a whole feed, or to keep a copy in sync, use the CLI. The tools are listed in
 [the API reference](https://pdatum.pearachute.com/api/v1/docs).
 
 ## Keys and configuration

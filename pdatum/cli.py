@@ -9,8 +9,9 @@ has to pass through a shell.
 
 Streams -- `jobs pull`, `jobs changes`, `employers pull`, `companies pull`,
 `warn pull`, `warn changes`, `franchises pull`, `franchises changes`, `raises
-pull`, `raises changes`, `plans pull`, `plans changes` -- write JSON lines to stdout and progress to stderr,
-in either mode, so they can be piped straight into a file or another tool.
+pull`, `raises changes`, `plans pull`, `plans changes`, `osha pull`, `osha
+changes` -- write JSON lines to stdout and progress to stderr, in either mode,
+so they can be piped straight into a file or another tool.
 """
 
 import json
@@ -71,6 +72,10 @@ plans_app = typer.Typer(
     "people it covers.",
     no_args_is_help=True,
 )
+osha_app = typer.Typer(
+    help="OSHA inspections: every workplace inspection opened since 2019, and why OSHA went.",
+    no_args_is_help=True,
+)
 app.add_typer(jobs_app, name="jobs")
 app.add_typer(employers_app, name="employers")
 app.add_typer(bdc_app, name="bdc")
@@ -79,6 +84,7 @@ app.add_typer(warn_app, name="warn")
 app.add_typer(franchises_app, name="franchises")
 app.add_typer(raises_app, name="raises")
 app.add_typer(plans_app, name="plans")
+app.add_typer(osha_app, name="osha")
 app.add_typer(key_app, name="key")
 
 
@@ -1280,6 +1286,146 @@ def plans_years():
     emit(data, render)
 
 
+# -- OSHA inspections --------------------------------------------------------------------
+
+OSHA_COMPANY = typer.Option(None, "--company", help="A company slug (see: pdatum companies list).")
+OSHA_EMPLOYER = typer.Option(None, "--employer", help="An employer slug (see: pdatum employers list).")
+OSHA_Q = typer.Option(None, "--q", "-q", help="Text in the establishment's name.")
+OSHA_REGION = typer.Option(None, "--region", help="A US state's two letters, like CA.")
+OSHA_NAICS = typer.Option(None, "--naics", help="The start of a NAICS code, like 23 or 238160.")
+OSHA_TYPE = typer.Option(
+    None, "--type",
+    help="Why OSHA went: complaint, referral, accident, fatality_catastrophe, planned, "
+    "follow_up, and others (pdatum guide lists them).")
+OSHA_OWNER = typer.Option(None, "--owner", help="private, local, state or federal.")
+OPENED_SINCE = typer.Option(None, "--opened-since", help="2026-09-01, 7d, or epoch seconds.")
+OPENED_BEFORE = typer.Option(None, "--opened-before", help="2026-09-01, 7d, or epoch seconds.")
+
+
+def osha_filters(company, employer, q, region, naics, kind, owner, opened_since, opened_before):
+    return dict(
+        company=company, employer=employer, q=q,
+        region=region.strip().upper() if region else None, naics=naics,
+        # "follow-up" and "Fatality Catastrophe" mean what the server spells with underscores.
+        type="_".join(kind.strip().lower().replace("-", " ").split()) if kind else None,
+        owner=owner.strip().lower() if owner else None,
+        opened_since=when(opened_since, "--opened-since"),
+        opened_before=when(opened_before, "--opened-before"),
+    )
+
+
+def osha_table(inspections):
+    """
+    One row an inspection: the establishment, with where it is on a dim line
+    beneath; why OSHA went, with whether the case is still open; and how many
+    work there. Everything else is in --json.
+    """
+    table = Table(show_edge=False, pad_edge=False)
+    for column in ("id", "opened"):
+        table.add_column(column, no_wrap=True)
+    table.add_column("establishment", overflow="fold", ratio=3)
+    table.add_column("why", ratio=1, min_width=9)
+    table.add_column("employees", no_wrap=True, justify="right")
+    table.add_column("ours", overflow="fold", ratio=2)
+    for i in inspections:
+        where = ", ".join(x for x in (i["city"], i["region"]) if x)
+        place = esc(i["name"]) + (f"\n[dim]{esc(where)}[/dim]" if where else "")
+        state = f"closed {day(i['closed_at'])}" if i["closed_at"] is not None else "open"
+        why = esc((i["type"] or "inspection").replace("_", " ")) + f"\n[dim]{state}[/dim]"
+        ours = ", ".join(x for x in (i["company"], i["employer_slug"]) if x)
+        table.add_row(str(i["id"]), day(i["opened_at"]), place, why, count(i["employees"]),
+                      esc(ours))
+    return table
+
+
+@osha_app.command("list")
+def osha_list(
+    company: Optional[str] = OSHA_COMPANY, employer: Optional[str] = OSHA_EMPLOYER,
+    q: Optional[str] = OSHA_Q, region: Optional[str] = OSHA_REGION,
+    naics: Optional[str] = OSHA_NAICS, kind: Optional[str] = OSHA_TYPE,
+    owner: Optional[str] = OSHA_OWNER,
+    opened_since: Optional[str] = OPENED_SINCE, opened_before: Optional[str] = OPENED_BEFORE,
+    limit: int = typer.Option(20, "--limit", "-n", min=1, max=500, help="How many to show."),
+):
+    """
+    The most recently opened inspections that match: one page. For all of
+    them, use pull. "why" is the kind of inspection, and whether the case is
+    still open; "ours" is the company and employer record the establishment's
+    name is, when it is one.
+    """
+    body = client().get(
+        "/osha", limit=limit,
+        **osha_filters(company, employer, q, region, naics, kind, owner, opened_since,
+                       opened_before),
+    )
+
+    def render():
+        console.print(osha_table(body["data"]))
+        more = " -- pdatum osha pull for all of them" if body["next_cursor"] else ""
+        console.print(f"[dim]{fraction(len(body['data']), body['total'])}{more}. "
+                      f"Read {day(body.get('read_at'))}[/dim]", soft_wrap=True)
+
+    emit(body, render)
+
+
+@osha_app.command("count")
+def osha_count(
+    company: Optional[str] = OSHA_COMPANY, employer: Optional[str] = OSHA_EMPLOYER,
+    q: Optional[str] = OSHA_Q, region: Optional[str] = OSHA_REGION,
+    naics: Optional[str] = OSHA_NAICS, kind: Optional[str] = OSHA_TYPE,
+    owner: Optional[str] = OSHA_OWNER,
+    opened_since: Optional[str] = OPENED_SINCE, opened_before: Optional[str] = OPENED_BEFORE,
+):
+    """How many inspections match."""
+    body = client().get(
+        "/osha/count",
+        **osha_filters(company, employer, q, region, naics, kind, owner, opened_since,
+                       opened_before))
+    data = dict(body["data"], read_at=body.get("read_at"))
+    emit(data, lambda: console.print(f"{data['count']:,}"))
+
+
+@osha_app.command("pull")
+def osha_pull(
+    company: Optional[str] = OSHA_COMPANY, employer: Optional[str] = OSHA_EMPLOYER,
+    q: Optional[str] = OSHA_Q, region: Optional[str] = OSHA_REGION,
+    naics: Optional[str] = OSHA_NAICS, kind: Optional[str] = OSHA_TYPE,
+    owner: Optional[str] = OSHA_OWNER,
+    opened_since: Optional[str] = OPENED_SINCE, opened_before: Optional[str] = OPENED_BEFORE,
+    max_records: Optional[int] = typer.Option(None, "--max", min=1, help="Stop after this many."),
+):
+    """Every inspection that matches, as JSON lines on stdout."""
+    filters = osha_filters(company, employer, q, region, naics, kind, owner, opened_since,
+                           opened_before)
+    written = 0
+    for record in client().pages("/osha", on_page=pull_progress("inspections"), limit=500,
+                                 **filters):
+        line(record)
+        written += 1
+        if max_records and written >= max_records:
+            break
+
+
+@osha_app.command("changes")
+def osha_changes(
+    since: str = typer.Option(..., "--since", help="2026-09-01, 7d, or epoch seconds."),
+):
+    """
+    Every inspection read for the first time, changed by OSHA (a case
+    closing, most often), or newly linked to a company or employer record
+    since then, as JSON lines. Upsert by id. The last line on stderr says
+    what --since to use next time.
+    """
+    start = when(since, "--since")
+    latest = None
+    for record in client().pages("/osha/changes", on_page=pull_progress("changes"),
+                                 since=start, limit=500):
+        line(record)
+        latest = record["changed_at"]
+    resume = (latest - 1) if latest is not None else start
+    progress(f"next time: pdatum osha changes --since {resume}")
+
+
 # -- the key, the server, and you ------------------------------------------------
 
 
@@ -1431,6 +1577,17 @@ with itself across years, and say which plan a number is from. Plans under 100
 participants file a short form that isn't included. company and employer_slug
 link the sponsor by name, as warn does; the sponsor is often the operating company,
 not the holding company a lender holds.
+
+OSHA inspections -- every workplace inspection OSHA and the state plans opened since 2019:
+  pdatum osha list --company SLUG             or --employer SLUG, -q "acme", --region tx
+  pdatum osha pull --type fatality_catastrophe --opened-since 365d > fatal.jsonl
+  pdatum osha pull --naics 23 --region ca --type complaint
+  pdatum osha changes --since 2026-11-01      new inspections, cases closing, new links; upsert by id
+An inspection says OSHA went and why (type: complaint, referral, accident,
+fatality_catastrophe, planned...), not that it found anything; violations and
+penalties aren't served. Say which kind it was. closed_at is null while the case
+is open. employees counts that site, not the company. company and employer_slug
+link the establishment by its whole name, as warn does: a lead, not proof.
 
 Times take 2026-09-01, 7d / 12h / 30m, or epoch seconds.
 Every command takes --json; errors go to stderr, exit code non-zero.
