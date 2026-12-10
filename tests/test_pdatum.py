@@ -1404,3 +1404,106 @@ class PlansTestCase(Isolated):
                 code, _, err, session = self.run_cli("plans", "list", *args)
                 self.assertEqual(code, 2, err)
                 self.assertEqual(session.calls, [])
+
+
+class OshaTestCase(Isolated):
+    """pdatum osha: every OSHA workplace inspection opened since 2019 (wolverine card #918)."""
+
+    def setUp(self):
+        super().setUp()
+        os.environ["PDATUM_API_KEY"] = KEY
+
+    def inspection(self, n, name="ACME ROBOTICS, INC.", **fields):
+        record = {
+            "id": n, "activity_nr": 1750000 + n, "office": "0625400", "name": name,
+            "address": "1 MAIN ST", "city": "AUSTIN", "region": "TX", "zip": "78701",
+            "owner": "private", "naics": "333249", "sic": None, "kind": "safety",
+            "type": "complaint", "scope": "partial", "no_inspection": None, "union": False,
+            "employees": 120, "opened_at": 1709683200, "closing_conference_at": None,
+            "closed_at": None, "company": None, "matched": None, "employer_slug": None,
+            "source": "https://data.dol.gov/data-catalog/OSHA/inspection/OSHA_inspection.zip",
+            "observed_at": 1796400000, "changed_at": 1796400000 + n,
+        }
+        record.update(fields)
+        return record
+
+    def test_list_sends_the_filters_and_shows_why_and_whether_it_is_open(self):
+        records = [
+            self.inspection(1, company="acme-robotics", matched="Acme Robotics Inc"),
+            self.inspection(2, name="ZEPHYR, INC.", city="FRESNO", region="CA",
+                            type="fatality_catastrophe", employees=None, closed_at=1727654400),
+        ]
+
+        def answer(path, params):
+            body = pages_of(records, 20)(path, params)._body
+            return FakeResponse(body=dict(body, read_at=1796400000))
+
+        code, out, err, session = self.run_cli(
+            "osha", "list", "--company", "acme-robotics", "--region", "tx", "--naics", "33",
+            "--type", "Follow-Up", "--owner", "Private", "--opened-since", "1704067200",
+            "--opened-before", "1735689600", "-q", "acme", answer=answer)
+        self.assertEqual(code, 0, err)
+        path, params = session.calls[0]
+        self.assertEqual(path, "/osha")
+        self.assertEqual(
+            (params["company"], params["region"], params["naics"], params["type"],
+             params["owner"], params["opened_since"], params["opened_before"], params["q"]),
+            ("acme-robotics", "TX", "33", "follow_up", "private", 1704067200, 1735689600, "acme"))
+        # The table folds a long cell, so a name is looked for in pieces.
+        for text in ("2024-03-06", "ACME ROBOTICS", "AUSTIN, TX", "complaint", "open",
+                     "120", "acme-robotics", "ZEPHYR, INC.", "FRESNO, CA", "fatality",
+                     "catastrophe", "closed", "2024-09-30", "Read 2026-12-04"):
+            self.assertIn(text, out)
+
+    def test_hostile_names_print_as_written(self):
+        for name in HOSTILE:
+            with self.subTest(name=name):
+                code, out, err, _ = self.run_cli(
+                    "osha", "list",
+                    answer=pages_of([self.inspection(1, name=name, city=name)], 20))
+                self.assertEqual(code, 0, err)
+                self.assertIn(name, out)
+
+    def test_pull_streams_every_page(self):
+        records = [self.inspection(i) for i in range(3)]
+        code, out, err, session = self.run_cli("osha", "pull", "--type", "accident",
+                                               answer=pages_of(records, 2))
+        self.assertEqual(code, 0, err)
+        self.assertEqual([json.loads(x)["id"] for x in out.splitlines()], [0, 1, 2])
+        self.assertEqual(session.calls[0][1]["type"], "accident")
+        self.assertIn("pulled 3 of 3 inspections", err)
+
+    def test_changes_says_where_to_start_next_time(self):
+        records = [self.inspection(i) for i in (1, 2)]
+        code, out, err, session = self.run_cli("osha", "changes", "--since", "1796000000",
+                                               answer=pages_of(records, 20))
+        self.assertEqual(code, 0, err)
+        self.assertEqual(session.calls[0], ("/osha/changes", {"since": 1796000000, "limit": 500}))
+        self.assertEqual(len(out.splitlines()), 2)
+        self.assertIn("pdatum osha changes --since 1796400001", err)
+
+    def test_count_prints_the_number_and_json_says_when_it_was_read(self):
+        answer = lambda p, q: FakeResponse(body={"data": {"count": 551109}, "read_at": 1796400000})
+        code, out, err, session = self.run_cli("osha", "count", "--region", "ca", answer=answer)
+        self.assertEqual(code, 0, err)
+        self.assertEqual(session.calls[0], ("/osha/count", {"region": "CA"}))
+        self.assertEqual(out.strip(), "551,109")
+        code, out, err, _ = self.run_cli("osha", "count", "--json", answer=answer)
+        self.assertEqual(json.loads(out), {"count": 551109, "read_at": 1796400000})
+
+    def test_before_the_first_read_it_is_never_a_zero(self):
+        waiting = lambda p, q: FakeResponse(202, {"data": {"status": "waiting"}},
+                                            {"Retry-After": "3600"})
+        for args in (("count",), ("list",), ("pull",), ("changes", "--since", "1")):
+            with self.subTest(args=args):
+                code, out, err, _ = self.run_cli("osha", *args, answer=waiting)
+                self.assertEqual(code, 1)
+                self.assertEqual(out, "")
+                self.assertIn("Not here yet", err)
+
+    def test_a_bad_time_is_a_usage_error(self):
+        for args in (("--opened-since", "last week"), ("--opened-before", "soon")):
+            with self.subTest(args=args):
+                code, _, err, session = self.run_cli("osha", "list", *args)
+                self.assertEqual(code, 2, err)
+                self.assertEqual(session.calls, [])
